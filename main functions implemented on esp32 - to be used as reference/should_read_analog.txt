@@ -1,0 +1,120 @@
+#include <stdio.h>
+#include <inttypes.h>
+#include "sdkconfig.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_chip_info.h"
+#include "esp_flash.h"
+#include "esp_system.h"
+#include "driver/gpio.h"
+
+#include "soc/timer_group_struct.h"
+#include "hal/timer_ll.h"
+#include "esp_private/periph_ctrl.h"
+#include "esp_adc/adc_oneshot.h"
+#include "esp_adc/adc_cali.h"
+#include "esp_adc/adc_cali_scheme.h"
+
+// CAREFUL ADC_CHANNEL_4 != GPIO_NUM_4, they might have the same value, but 
+// in the way the libraries are made ADC_CHANNEL_4 is for GPIO_NUM_5
+// !! took me way to much to reaslise this so be careful :)
+#define SENSOR_ADC_UNIT     ADC_UNIT_1
+#define SENSOR_ADC_CHAN     ADC_CHANNEL_4
+#define SENSOR_ADC_ATTEN    ADC_ATTEN_DB_12
+#define SAMPLES   16
+
+#define OUTPUT_PIN GPIO_NUM_7
+
+void read_analog(void *pvParameters) {
+
+    // dont forget to initialise as NULL, otherwise it has undefined values
+    adc_oneshot_unit_handle_t adc_handle = NULL;
+    adc_oneshot_unit_init_cfg_t unit_cfg = {
+        .unit_id = ADC_UNIT_1,
+        .ulp_mode = ADC_ULP_MODE_DISABLE, // ultra-low-power - off
+    };
+    // 1. power on unit 1 of adc
+    ESP_ERROR_CHECK(adc_oneshot_new_unit(&unit_cfg, &adc_handle));
+
+    adc_oneshot_chan_cfg_t chan_cfg = {
+        .bitwidth = ADC_BITWIDTH_DEFAULT,
+        .atten = SENSOR_ADC_ATTEN,
+    };
+    // 2. Configure the channel (GPIO 5)
+    ESP_ERROR_CHECK(adc_oneshot_config_channel(adc_handle, SENSOR_ADC_CHAN , &chan_cfg));
+
+    adc_cali_handle_t cali_handle = NULL;
+    adc_cali_curve_fitting_config_t cali_cfg = {
+        .unit_id = ADC_UNIT_1,
+        .chan = SENSOR_ADC_CHAN,
+        .atten = SENSOR_ADC_ATTEN,
+        .bitwidth = ADC_BITWIDTH_DEFAULT,
+    };
+    // 3. Set up factory calibration (converts raw 0-4095 to accurate millivolts)
+    ESP_ERROR_CHECK(adc_cali_create_scheme_curve_fitting(&cali_cfg, &cali_handle));
+
+    while (1) {
+        int raw_sum = 0;
+        int raw_single = 0;
+        
+        // Oversample to get average and rid of noise
+        for (int i = 0; i < SAMPLES; i++) {
+            // reads the voltage through raw_single
+            ESP_ERROR_CHECK(adc_oneshot_read(adc_handle, SENSOR_ADC_CHAN , &raw_single));
+            raw_sum += raw_single;
+        }
+
+        int raw_avg = raw_sum / SAMPLES;
+        int voltage_mv = 0;
+        ESP_ERROR_CHECK(adc_cali_raw_to_voltage(cali_handle, raw_avg, &voltage_mv));
+
+        // maxes out at 3.07V meaning the voltage dividers should be lower than that
+        // ideally at 1.65V so we can use a smaller attenuation for better precision
+        // going to an attenuation of 0dB would make noise a lot more noticeable
+        printf("Raw: %d | Voltage: %d mV\n", raw_avg, voltage_mv);
+        vTaskDelay(pdMS_TO_TICKS(100)); 
+    }
+}
+
+void app_main(void)
+{
+
+    gpio_config_t output_conf = {
+        .pin_bit_mask = (1ULL << OUTPUT_PIN),    // Select GPIO 5
+        .mode = GPIO_MODE_OUTPUT,                // Set as digital output
+        .pull_up_en = GPIO_PULLUP_DISABLE,       // Disable internal pull_up
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,  // Disable pull-down
+        .intr_type = GPIO_INTR_DISABLE          // No interrupt
+    };
+
+    xTaskCreatePinnedToCore(
+        read_analog,   // Function that implements the task
+        "read analog",         // Human-readable name (for debugging/logs)
+        4096,               // Stack size in BYTES (note: ESP-IDF uses bytes, not words)
+        NULL,               // Parameter passed into pvParameters (or pointer to data)
+        5,                  // Priority (0 = lowest/idle, higher number = higher priority)
+        NULL,               // Task handle (optional, used to pause/delete task later)
+        1                   // Core ID: 0, 1, or tskNO_AFFINITY
+    );
+    while (1) {
+        // to make sure you dont hog the process
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+}
+
+/*
+On the ESP32-S3, every analog-capable GPIO pin is physically wired inside the 
+silicon to a fixed ADC unit and channel. You pick which physical pin you plug 
+your wire into, and look up its matching unit and channel
+
+You choose atten (attenuation) based on the highest voltage your sensor can output:
+
+Inside the ESP32-S3, the actual Analog-to-Digital Converter circuit can 
+only measure voltages up to about 0.95 V (950 mV). If you feed a 2.5 V signal 
+directly into that core circuit without shrinking it first, it would max out 
+immediately at 4095 and couldn't tell the difference between 1.0 V and 3.0 V.
+
+Because the ADC always divides whatever range you pick into 4,096 steps (0 to 4095):
+    - Lower attenuation (DB_0) gives you finer 
+    - Higher attenuation (DB_12) lets you measure much higher voltages
+*/

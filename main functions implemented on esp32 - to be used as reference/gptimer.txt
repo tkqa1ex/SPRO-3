@@ -1,0 +1,99 @@
+#include <stdio.h>
+#include <inttypes.h>
+#include "sdkconfig.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_chip_info.h"
+#include "esp_flash.h"
+#include "esp_system.h"
+#include "driver/gpio.h"
+
+#include "soc/timer_group_struct.h"
+#include "hal/timer_ll.h"
+#include "esp_private/periph_ctrl.h"
+#include "esp_adc/adc_oneshot.h"
+#include "esp_adc/adc_cali.h"
+#include "esp_adc/adc_cali_scheme.h"
+#include "esp_timer.h"
+#include "driver/gptimer.h"
+
+// CAREFUL ADC_CHANNEL_4 != GPIO_NUM_4, they might have the same value, but 
+// in the way the libraries are made ADC_CHANNEL_4 is for GPIO_NUM_5
+// !! took me way to much to reaslise this so be careful :)
+#define OUTPUT_GPIO GPIO_NUM_5
+
+static TaskHandle_t worker_task_handle = NULL;
+
+// this is the interrupt function
+// IRAM_ATTR -> places it in ram, not flash 
+static bool IRAM_ATTR on_timer_alarm(gptimer_handle_t timer, const gptimer_alarm_event_data_t *edata, void *user_data) {
+    // timer - handle to the thing that trigerred it, for when u have same callback function for more clocks, and want to know who called
+    // edata - contains: counter value when irs was shot (im guessing this you use for pin change interrupts)
+    // user_data - whatever u put as the third thing in gptimer_register_event_callbacks, could be a handle
+    BaseType_t high_task_awoken = pdFALSE;
+    
+    // like a fast binary semaphor to the assigned task
+    vTaskNotifyGiveFromISR(worker_task_handle, &high_task_awoken);
+    return (high_task_awoken == pdTRUE); // rapidly switch to a higher priority task, isnt necesarrily dsp_sampling_task
+}
+
+// worker task: Sleeps until woken by the hardware timer
+void dsp_sampling_task(void *arg) {
+    while (1) {
+        // waiting for the baton to be passed
+        // portMAX_DELAY -> wait time for the baton
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // Zero CPU usage while waiting
+
+        // do whatever once ISR happened
+    }
+}
+
+void init_hardware_timer(void) {
+    // dsp_sampling_task is assigned to the worker_task_handle
+    xTaskCreate(dsp_sampling_task, "dsp_task", 4096, NULL, 10, &worker_task_handle);
+
+    gptimer_handle_t gptimer = NULL;
+    gptimer_config_t timer_config = {
+        .clk_src = GPTIMER_CLK_SRC_DEFAULT,
+        .direction = GPTIMER_COUNT_UP,
+        .resolution_hz = 1000000, // 1 MHz (1 tick = 1 µs)
+    };
+    // gptimer - general purpose timer
+    ESP_ERROR_CHECK(gptimer_new_timer(&timer_config, &gptimer));
+
+    gptimer_alarm_config_t alarm_config = {
+        .reload_count = 0,
+        .alarm_count = 1000, // Fire every 1000 ticks (1 ms)
+        .flags.auto_reload_on_alarm = true,
+    };
+    // sets up the alarm(ISR) parameters
+    ESP_ERROR_CHECK(gptimer_set_alarm_action(gptimer, &alarm_config));
+
+    
+    gptimer_event_callbacks_t cbs = { .on_alarm = on_timer_alarm };
+    // assigns the function to be an ISR
+    ESP_ERROR_CHECK(gptimer_register_event_callbacks(gptimer, &cbs, NULL));
+
+    ESP_ERROR_CHECK(gptimer_enable(gptimer));
+    ESP_ERROR_CHECK(gptimer_start(gptimer));
+}
+
+void app_main(void)
+{
+    init_hardware_timer();
+}
+
+/*
+GPTimer is a dedicated driver for the ESP32 [Timer Group peripheral]. This timer 
+can select different clock sources and prescalers to meet the requirements of nanosecond-level 
+resolution. Additionally, it has flexible timeout alarm functions and allows automatic updating 
+of the count value at the alarm moment, achieving very precise timing cycles.
+
+also: handles are pointers to certain objects (like instance of a task in our case) whith which we 
+wish to interract outside the task itself
+for that we need something to represent it, hence our pointer
+useful for:
+    - changing the priority of that task
+    - deleting a task
+    etc :)
+*/

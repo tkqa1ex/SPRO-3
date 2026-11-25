@@ -1,0 +1,69 @@
+/*
+ * SPDX-FileCopyrightText: 2010-2022 Espressif Systems (Shanghai) CO LTD
+ *
+ * SPDX-License-Identifier: CC0-1.0
+ */
+
+#include <stdio.h>
+#include <inttypes.h>
+#include "sdkconfig.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_chip_info.h"
+#include "esp_flash.h"
+#include "esp_system.h"
+#include "driver/gpio.h"
+
+#define INPUT_PIN GPIO_NUM_4
+#define OUTPUT_PIN GPIO_NUM_5
+
+void app_main(void)
+{
+    printf("Hello world!\n");
+    printf("Sure feels good to be back home\n");
+    gpio_config_t input_conf = {
+        .pin_bit_mask = (1ULL << INPUT_PIN),    // Select GPIO 4
+        .mode = GPIO_MODE_INPUT,                // Set as digital input
+        .pull_up_en = GPIO_PULLUP_ENABLE,       // Enable internal pull-up (reads 1 when open, 0 when connected to GND)
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,  // Disable pull-down
+        .intr_type = GPIO_INTR_DISABLE          // No interrupt 
+    };
+    gpio_config(&input_conf);
+
+    gpio_config_t output_conf = {
+        .pin_bit_mask = (1ULL << OUTPUT_PIN),    // Select GPIO 5
+        .mode = GPIO_MODE_OUTPUT,                // Set as digital output
+        .pull_up_en = GPIO_PULLUP_DISABLE,       // Disable internal pull_up
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,  // Disable pull-down
+        .intr_type = GPIO_INTR_DISABLE          // No interrupt
+    };
+    gpio_config(&output_conf);
+
+    int is_on = 0;
+     for (int i = 10; i >= 0; i--) {
+        printf("Restarting in %d seconds...\n", i);
+        vTaskDelay(1000 / portTICK_PERIOD_MS);
+        is_on ^= 1;
+        gpio_set_level(OUTPUT_PIN,is_on);
+
+        int state = gpio_get_level(INPUT_PIN);
+        printf("%d\n",state);
+    }
+    printf("Restarting now.\n");
+    fflush(stdout);
+    esp_restart();
+}
+
+
+// Each GPIO can be configured with a glitch filter, which can be used to filter out 
+// pulses shorter than two sample clock cycles. The duration of the filter is not 
+// configurable. The sample clock is the clock source of the IO_MUX. In the driver, 
+// we call this kind of filter as pin glitch filter. You can create the filter handle 
+// by calling gpio_new_pin_glitch_filter(). All the configurations for a pin glitch filter 
+// are listed in the gpio_pin_glitch_filter_config_t structure.
+
+// gpio_pin_glitch_filter_config_t::gpio_num sets the GPIO number to enable the glitch filter.
+
+// The glitch filter is disabled by default, and can be enabled by calling 
+// gpio_glitch_filter_enable(). To recycle the filter, you can call gpio_del_glitch_filter(). 
+// Please note, before deleting the filter, you should disable it first by calling gpio_glitch_filter_disable().

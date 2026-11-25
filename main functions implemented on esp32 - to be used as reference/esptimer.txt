@@ -1,0 +1,62 @@
+#include <stdio.h>
+#include <inttypes.h>
+#include "sdkconfig.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_chip_info.h"
+#include "esp_flash.h"
+#include "esp_system.h"
+#include "driver/gpio.h"
+
+#include "soc/timer_group_struct.h"
+#include "hal/timer_ll.h"
+#include "esp_private/periph_ctrl.h"
+#include "esp_adc/adc_oneshot.h"
+#include "esp_adc/adc_cali.h"
+#include "esp_adc/adc_cali_scheme.h"
+#include "esp_timer.h"
+
+// CAREFUL ADC_CHANNEL_4 != GPIO_NUM_4, they might have the same value, but 
+// in the way the libraries are made ADC_CHANNEL_4 is for GPIO_NUM_5
+// !! took me way to much to reaslise this so be careful :)
+#define OUTPUT_GPIO GPIO_NUM_5
+
+// Callback runs in the high-priority esp_timer task (not a raw ISR)
+static void timer_callback(void *arg) {
+    static bool level = false;
+    level = !level;
+    // gpio_set_level(OUTPUT_GPIO, level);
+    printf("1");
+}
+
+
+
+void app_main(void)
+{
+    // just sets an output
+    gpio_config_t output_conf = {
+        .pin_bit_mask = (1ULL << OUTPUT_GPIO),    // Select GPIO 4
+        .mode = GPIO_MODE_INPUT,                // Set as digital input
+        .pull_up_en = GPIO_PULLUP_ENABLE,       // Enable internal pull-up (reads 1 when open, 0 when connected to GND)
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,  // Disable pull-down
+        .intr_type = GPIO_INTR_DISABLE          // No interrupt 
+    };
+    gpio_config(&output_conf);
+
+    const esp_timer_create_args_t timer_args = {
+            .callback = &timer_callback, // pass in the task that gets called
+            .name = "periodic_toggle"
+        };
+    esp_timer_handle_t periodic_timer = NULL; // initialise your timer
+    ESP_ERROR_CHECK(esp_timer_create(&timer_args, &periodic_timer)); // initilise it with the desired options
+
+    // start 1ms timer
+    ESP_ERROR_CHECK(esp_timer_start_periodic(periodic_timer, 1000));
+
+
+    while (1) {
+        // to make sure you dont hog the process
+        vTaskDelay(pdMS_TO_TICKS(10000));
+    }
+}
+

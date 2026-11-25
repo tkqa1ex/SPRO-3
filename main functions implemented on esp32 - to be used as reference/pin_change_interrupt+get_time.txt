@@ -1,0 +1,112 @@
+#include <stdio.h>
+#include <inttypes.h>
+#include "sdkconfig.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_chip_info.h"
+#include "esp_flash.h"
+#include "esp_system.h"
+#include "driver/gpio.h"
+
+#include "soc/timer_group_struct.h"
+#include "hal/timer_ll.h"
+#include "esp_private/periph_ctrl.h"
+#include "esp_adc/adc_oneshot.h"
+#include "esp_adc/adc_cali.h"
+#include "esp_adc/adc_cali_scheme.h"
+#include "esp_timer.h"
+#include "driver/gptimer.h"
+
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/queue.h"
+#include "driver/gpio.h"
+
+#define INPUT_PIN GPIO_NUM_4
+
+static QueueHandle_t gpio_evt_queue = NULL;
+
+
+typedef struct {
+    uint32_t gpio_num;
+    uint64_t timestamp_us; // microseconds since boot
+} gpio_event_t;
+
+// 1. ISR Handler: Must reside in IRAM and execute as fast as possible
+static void IRAM_ATTR gpio_isr_handler(void* arg) {
+    gpio_event_t gpio_num = {
+        .gpio_num = (uint32_t) arg,
+        .timestamp_us = esp_timer_get_time()
+    };
+    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+    
+    // Defer work to a FreeRTOS task; never log, malloc, or block inside an ISR
+    xQueueSendFromISR(gpio_evt_queue, &gpio_num, &xHigherPriorityTaskWoken);
+    
+    if (xHigherPriorityTaskWoken) {
+        portYIELD_FROM_ISR();
+    }
+}
+
+// 2. Worker Task: Handles the actual logic safely in normal task context
+static void gpio_task_example(void* arg) {
+    gpio_event_t pin;
+    while (true) {
+        // gpio_evt_queue = handle of the queue we want to use
+        // pin -> where to save the element
+        // how much to wait? portMAX_DELAY = forever 
+        if (xQueueReceive(gpio_evt_queue, &pin, portMAX_DELAY)) {
+            int level = gpio_get_level(pin.gpio_num);
+            printf("")
+            // Process pin state change safely here
+        }
+    }
+}
+
+void init_pin_change_interrupt(void) {
+    // 3. Configure GPIO using the bitmask config struct
+    gpio_config_t io_conf = {
+        .intr_type = GPIO_INTR_ANYEDGE,         // Trigger on both rising and falling edges
+        .mode = GPIO_MODE_INPUT,                // Set as input
+        .pin_bit_mask = (1ULL << INPUT_PIN),    // Bitmask of the pin(s)
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .pull_up_en = GPIO_PULLUP_ENABLE,       // Enable internal pull-up if needed
+    };
+    gpio_config(&io_conf);
+
+    // 4. Create queue and worker task BEFORE enabling interrupts
+    gpio_evt_queue = xQueueCreate(10, sizeof(gpio_event_t));
+    xTaskCreate(gpio_task_example, "gpio_task", 2048, NULL, 10, NULL);
+
+    // 5. Install the per-pin ISR service and attach the handler
+    gpio_install_isr_service(0);
+    gpio_isr_handler_add(INPUT_PIN, gpio_isr_handler, (void*) INPUT_PIN);
+}
+
+void app_main(void)
+{
+    init_pin_change_interrupt();
+}
+/*
+if you pass a void pointer, u just tell it, it doesnt matter what datatype you have at that adress
+that way, u can send multiple data types to the same function
+
+ALSO, even for our interrupt, its more like an instance of the pin change function 
+of the INPUT_PIN so ig thats why they call it a handle
+
+There is such a thing as a oneshot timer that u only use once
+
+Obtaining Current Time
+    The time passed since the initialization of ESP Timer can be obtained using the 
+    convenience function esp_timer_get_time(). The initialization happens shortly before the 
+    app_main function is called. This function is fast and has no locking mechanisms that 
+    could potentially introduce delays or conflicts. As a result, it can be useful for fine-grained 
+    timing, with the accuracy of 1 μs, in tasks as well as in ISR routines.
+
+    Unlike the gettimeofday() function, esp_timer_get_time() has the following specifics:
+
+    Upon wakeup from deep sleep, the initialization timer restarts from zero.
+
+    The returned value has no timezone settings or daylight saving time adjustments.
+*/

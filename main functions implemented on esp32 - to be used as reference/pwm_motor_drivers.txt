@@ -1,0 +1,123 @@
+#include <stdio.h>
+#include <inttypes.h>
+#include "sdkconfig.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_chip_info.h"
+#include "esp_flash.h"
+#include "esp_system.h"
+#include "driver/gpio.h"
+
+#include "soc/timer_group_struct.h"
+#include "hal/timer_ll.h"
+#include "esp_private/periph_ctrl.h"
+#include "esp_adc/adc_oneshot.h"
+#include "esp_adc/adc_cali.h"
+#include "esp_adc/adc_cali_scheme.h"
+#include "esp_timer.h"
+#include "driver/gptimer.h"
+
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/queue.h"
+#include "driver/gpio.h"
+#include <inttypes.h>
+#include "driver/mcpwm_prelude.h"  
+
+// Pin Definitions
+#define MOTOR_PWM_GPIO      GPIO_NUM_4
+
+// Timer & PWM Configuration
+#define MCPWM_TIMER_RES_HZ  10000000     // 10 MHz tick resolution (0.1 us per tick)
+#define MCPWM_PERIOD_TICKS  500         // 500 ticks @ 10 MHz = 20 kHz PWM frequency
+
+static mcpwm_cmpr_handle_t comparator = NULL;
+
+void init_motor_mcpwm(void) {
+
+    // 2. Create MCPWM Timer (sets PWM frequency and counting mode)
+    mcpwm_timer_handle_t timer = NULL;
+    mcpwm_timer_config_t timer_config = {
+        .group_id = 0,
+        .clk_src = MCPWM_TIMER_CLK_SRC_DEFAULT,
+        .resolution_hz = MCPWM_TIMER_RES_HZ, // frequncy of the signal, 10Mhz
+        .period_ticks = MCPWM_PERIOD_TICKS, // number of ticks per period
+        .count_mode = MCPWM_TIMER_COUNT_MODE_UP,
+    };
+    ESP_ERROR_CHECK(mcpwm_new_timer(&timer_config, &timer));
+
+    // 3. Create MCPWM Operator (the brain that combines the )
+    mcpwm_oper_handle_t oper = NULL;
+    mcpwm_operator_config_t operator_config = {
+        .group_id = 0, // Must match the timer's group_id
+    };
+    ESP_ERROR_CHECK(mcpwm_new_operator(&operator_config, &oper));
+    ESP_ERROR_CHECK(mcpwm_operator_connect_timer(oper, timer));
+
+    // 4. Create Comparator (holds the duty-cycle threshold value)
+    mcpwm_comparator_config_t comparator_config = {
+        .flags.update_cmp_on_tez = true, // Update duty cycle safely when timer equals zero (prevents glitches)
+    };
+    ESP_ERROR_CHECK(mcpwm_new_comparator(oper, &comparator_config, &comparator));
+    ESP_ERROR_CHECK(mcpwm_comparator_set_compare_value(comparator, 0)); // Start at 0% duty
+
+    // Add ur generator (your pin, gpio)
+    mcpwm_gen_handle_t generator = NULL;
+    mcpwm_generator_config_t generator_config = {
+        .gen_gpio_num = MOTOR_PWM_GPIO,
+    };
+    ESP_ERROR_CHECK(mcpwm_new_generator(oper, &generator_config, &generator));
+
+    // Set output HIGH when timer resets to zero (TEZ)
+    ESP_ERROR_CHECK(mcpwm_generator_set_action_on_timer_event(
+        generator,
+        MCPWM_GEN_TIMER_EVENT_ACTION(MCPWM_TIMER_DIRECTION_UP, MCPWM_TIMER_EVENT_EMPTY, MCPWM_GEN_ACTION_HIGH)
+    ));
+
+    // Set output LOW when timer reaches the comparator threshold
+    // MCPWM_TIMER_DIRECTION_UP = for some reason needs to be told the direction of the counter (rising/falling)
+    ESP_ERROR_CHECK(mcpwm_generator_set_action_on_compare_event(
+        generator,
+        MCPWM_GEN_COMPARE_EVENT_ACTION(MCPWM_TIMER_DIRECTION_UP, comparator, MCPWM_GEN_ACTION_LOW)
+    ));
+
+    // 6. Enable and start the MCPWM timer
+    ESP_ERROR_CHECK(mcpwm_timer_enable(timer));
+    ESP_ERROR_CHECK(mcpwm_timer_start_stop(timer, MCPWM_TIMER_START_NO_STOP));
+}
+
+// Helper: Set motor speed (-100.0% to +100.0%)
+void set_motor_speed(float duty_percent) {
+    if (duty_percent > 100.0f) duty_percent = 100.0f;
+    if (duty_percent < -100.0f) duty_percent = -100.0f;
+
+    // convert the duty_percent into ticks
+    uint32_t compare_ticks = (uint32_t)((duty_percent / 100.0f) * MCPWM_PERIOD_TICKS);
+    // set the pwm for the needed comparator
+    ESP_ERROR_CHECK(mcpwm_comparator_set_compare_value(comparator, compare_ticks));
+}
+void app_main(void)
+{
+
+    init_motor_mcpwm();
+    set_motor_speed(50.0);
+}
+/*
+group_id of MCPWM: 0 or 1, each has:
+    - 3 Timers
+    - 3 Operators (each with 2 Comparators and 2 Generators = up to 6 PWM output pins per group)
+    - 3 Fault detectors
+    - 3 Capture channels (for reading Hall sensors or pulse widths in hardware)
+
+Components of MCPWM:
+    Timer (mcpwm_timer): dumb counter (0, 1, 2 ... 500). It sets the PWM frequency/period, nothing else.
+
+    Operator (mcpwm_oper): The brains/channel controller. It takes the raw count from a timer, 
+    owns Comparators (duty cycle thresholds), owns Generators (the physical output pins), and houses 
+    the Dead-Time and Fault-Protection hardware.
+
+    Comparator (mcpwm_cmpr): compares the set value by software to that send by operator from the timer
+
+    Generator (mcpwm_gen): The physical output driver on a GPIO pin (HIGH or LOW) that obeys the operator's rules.
+*/

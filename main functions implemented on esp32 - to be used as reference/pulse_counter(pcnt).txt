@@ -1,0 +1,124 @@
+#include <stdio.h>
+#include <inttypes.h>
+#include "sdkconfig.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_chip_info.h"
+#include "esp_flash.h"
+#include "esp_system.h"
+#include "driver/gpio.h"
+
+#include "soc/timer_group_struct.h"
+#include "hal/timer_ll.h"
+#include "esp_private/periph_ctrl.h"
+#include "esp_adc/adc_oneshot.h"
+#include "esp_adc/adc_cali.h"
+#include "esp_adc/adc_cali_scheme.h"
+#include "esp_timer.h"
+#include "driver/gptimer.h"
+
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/queue.h"
+#include "driver/gpio.h"
+#include <inttypes.h>
+#include "driver/pulse_cnt.h"
+
+#define ENCODER_GPIO_A      GPIO_NUM_4
+#define OUTPUT_PIN          GPIO_NUM_5
+
+// Hardware counter limits (16-bit signed hardware register: -32768 to 32767)
+// When the hardware counter hits either PCNT_HIGH_LIMIT or 
+// PCNT_LOW_LIMIT, the silicon automatically resets the 16-bit hardware register back to 0 
+#define PCNT_HIGH_LIMIT     10000
+#define PCNT_LOW_LIMIT     -10000
+
+static pcnt_unit_handle_t pcnt_unit = NULL;
+
+void init_pulse_counter(void) {
+    // 1. Create the PCNT Unit (the 16-bit hardware counter)
+    pcnt_unit_config_t unit_config = {
+        .high_limit = PCNT_HIGH_LIMIT,
+        .low_limit = PCNT_LOW_LIMIT,
+        .flags.accum_count = true, // Automatically accumulate overflows in hardware/driver to prevent 16-bit wrap-around
+    };
+    ESP_ERROR_CHECK(pcnt_new_unit(&unit_config, &pcnt_unit));
+
+    // 2. Configure the Hardware Glitch Filter (rejects pulses shorter than 1 us)
+    pcnt_glitch_filter_config_t filter_config = {
+        .max_glitch_ns = 1000,
+    };
+    ESP_ERROR_CHECK(pcnt_unit_set_glitch_filter(pcnt_unit, &filter_config));
+
+    // 3. Configure Channel A
+    pcnt_chan_config_t chan_a_config = {
+        .edge_gpio_num = ENCODER_GPIO_A,
+        .level_gpio_num = -1
+    };
+    pcnt_channel_handle_t pcnt_chan_a = NULL;
+    ESP_ERROR_CHECK(pcnt_new_channel(pcnt_unit, &chan_a_config, &pcnt_chan_a));
+
+    // Define counting rules for Channel A (standard quadrature decoding)
+    ESP_ERROR_CHECK(pcnt_channel_set_edge_action(
+        pcnt_chan_a,
+        PCNT_CHANNEL_EDGE_ACTION_INCREASE, // Rising edge on A -> increase
+        PCNT_CHANNEL_EDGE_ACTION_HOLD  // Falling edge on A -> dont change
+    ));
+
+
+    // 4. Add watch points so the driver tracks limit crossings for accum_count
+    ESP_ERROR_CHECK(pcnt_unit_add_watch_point(pcnt_unit, PCNT_HIGH_LIMIT));
+    ESP_ERROR_CHECK(pcnt_unit_add_watch_point(pcnt_unit, PCNT_LOW_LIMIT));
+
+    // 5. Enable, clear, and start the hardware counter
+    ESP_ERROR_CHECK(pcnt_unit_enable(pcnt_unit));
+    ESP_ERROR_CHECK(pcnt_unit_clear_count(pcnt_unit));
+    ESP_ERROR_CHECK(pcnt_unit_start(pcnt_unit));
+}
+
+// Helper: Read the current accumulated pulse count safely from any task
+int get_pulse_count(void) {
+    int pulse_count = 0;
+    // this one already adds the overflow extension meaning pcnt_unit_get_count returns
+    // current_counter + added_overflow
+    ESP_ERROR_CHECK(pcnt_unit_get_count(pcnt_unit, &pulse_count));
+    return pulse_count;
+}
+
+void reset_encoder_position(void) {
+    ESP_ERROR_CHECK(pcnt_unit_clear_count(pcnt_unit));
+}
+
+// Example: Measure pulses accumulated during a fixed interval (e.g., for RPM)
+int read_and_reset_pulses(void) {
+    int count = 0;
+    ESP_ERROR_CHECK(pcnt_unit_get_count(pcnt_unit, &count));
+
+    // if u fear it exceeds 32bits (also smaller numbers are easier to work with for the computer)
+    // ESP_ERROR_CHECK(pcnt_unit_clear_count(pcnt_unit));
+    return count;
+}
+
+void app_main(void)
+{
+    printf("Hello pot" " face asta?" "merge si asa?\n");
+
+    init_pulse_counter();
+}
+/*
+    The PCNT (Pulse Counter) module is designed to count the number of rising and/or 
+    falling edges of input signals. The ESP32 contains multiple pulse counter units in the module. 
+    1 Each unit is in effect an independent counter with multiple channels, where each channel can 
+    increment/decrement the counter on a rising/falling edge. Furthermore, each channel can be configured separately.
+
+    PCNT channels can react to signals of edge type and level type, however for simple applications, detecting 
+    the edge signal is usually sufficient. PCNT channels can be configured react to both pulse edges (i.e., rising 
+    and falling edge), and can be configured to increase, decrease or do nothing to the unit's counter on each edge. 
+    The level signal is the so-called control signal, which is used to control the counting mode of the edge signals 
+    that are attached to the same channel. By combining the usage of both edge and level signals, a PCNT unit can act 
+    as a quadrature decoder.
+
+    Each PCNT unit can be configured to watch several different values that you are interested in. The value to be watched 
+    is also called Watch Point
+*/
