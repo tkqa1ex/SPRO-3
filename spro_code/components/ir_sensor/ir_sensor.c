@@ -5,81 +5,51 @@
 #include "esp_adc/adc_oneshot.h"
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
+#include "driver/gpio.h"
+#include "freertos/FreeRTOS.h"
 
-#define IR_ADC_ATTEN    ADC_ATTEN_DB_12
-#define SAMPLES         5
 
-static const int ADC_LEFT_IR   = ADC_CHANNEL_4;
-static const int ADC_CENTER_IR = ADC_CHANNEL_5;
-static const int ADC_RIGHT_IR  = ADC_CHANNEL_6;
+static const int DIGITAL_LEFT_IR   = GPIO_NUM_5;
+static const int DIGITAL_CENTER_IR = GPIO_NUM_6;
+static const int DIGITAL_RIGHT_IR  = GPIO_NUM_7;
 
-static adc_oneshot_unit_handle_t adc_handle = NULL;
-static adc_cali_handle_t cali_handle = NULL;
+// i know OFF_TRACK is just !ON_TRACK but using defines doesnt use any extra memory
+// so what wouldnt i do to have to think less
+#define ON_TRACK 1
+#define OFF_TRACK 0
 
-SemaphoreHandle_t READ_CENTER_IR_sem = NULL;
+static void init_input(int PIN) {
+    gpio_config_t input_conf = {
+        .pin_bit_mask = (1ULL << PIN),    // Select GPIO
+        .mode = GPIO_MODE_INPUT,                // Set as digital input
+        .pull_up_en = GPIO_PULLUP_ENABLE,       // Enable internal pull-up (reads 1 when open, 0 when connected to GND)
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,  // Disable pull-down
+        .intr_type = GPIO_INTR_DISABLE          // No interrupt 
+    };
+    gpio_config(&input_conf);
+}   
 
-static int read_voltage_IR(const int current_adc_channel) {
-    int raw_sum = 0;
-    int raw_single = 0;
-
-    for (int i = 0; i < SAMPLES; i++) {
-        ESP_ERROR_CHECK(adc_oneshot_read(adc_handle, current_adc_channel, &raw_single));
-        raw_sum += raw_single;
-        esp_rom_delay_us(50);
-    }
-
-    int raw_avg = raw_sum / SAMPLES;
-    int voltage_mv = 0;
-    ESP_ERROR_CHECK(adc_cali_raw_to_voltage(cali_handle, raw_avg, &voltage_mv));
-
-    printf("Raw: %d | Voltage: %d mV | Channel: %d\n", raw_avg, voltage_mv, current_adc_channel);
-    return voltage_mv;
-}
 
 static void READ_IR(void *pvParameters) {
     while (1) {
-        int voltage_LEFT  = read_voltage_IR(ADC_LEFT_IR);
-        int voltage_RIGHT = read_voltage_IR(ADC_RIGHT_IR);
-        (void)voltage_LEFT;   // Remove once you use these values
-        (void)voltage_RIGHT;
-        vTaskDelay(pdMS_TO_TICKS(200));
-    }
-}
+        int level_LEFT  = gpio_get_level(DIGITAL_LEFT_IR);
+        int level_RIGHT = gpio_get_level(DIGITAL_RIGHT_IR);
+        int level_CENTER = gpio_get_level(DIGITAL_CENTER_IR);
 
-static void READ_IR_CENTER(void *pvParameters) {
-    while (1) {
-        if (xSemaphoreTake(READ_CENTER_IR_sem, portMAX_DELAY) == pdTRUE) {
-            int voltage_center = read_voltage_IR(ADC_CENTER_IR);
-            (void)voltage_center; // Remove once you use this value
+        if (level_CENTER == OFF_TRACK) {
+            printf("Fellows, there is no more road for me, here it ends for me\n");
         }
+        (void)level_CENTER; // Remove once you use this value
+        (void)level_LEFT ;   // Remove once you use these values
+        (void)level_RIGHT;
+        vTaskDelay(pdMS_TO_TICKS(100));
     }
 }
 
-void init_analog(void) {
-    adc_oneshot_unit_init_cfg_t unit_cfg = {
-        .unit_id = ADC_UNIT_1,
-        .ulp_mode = ADC_ULP_MODE_DISABLE,
-    };
+void init_IR(void) {
+    init_input(DIGITAL_LEFT_IR);
+    init_input(DIGITAL_CENTER_IR);
+    init_input(DIGITAL_RIGHT_IR);
 
-    adc_oneshot_chan_cfg_t chan_cfg = {
-        .bitwidth = ADC_BITWIDTH_DEFAULT,
-        .atten = IR_ADC_ATTEN,
-    };
-
-    ESP_ERROR_CHECK(adc_oneshot_new_unit(&unit_cfg, &adc_handle));
-    ESP_ERROR_CHECK(adc_oneshot_config_channel(adc_handle, ADC_RIGHT_IR,  &chan_cfg));
-    ESP_ERROR_CHECK(adc_oneshot_config_channel(adc_handle, ADC_LEFT_IR,   &chan_cfg));
-    ESP_ERROR_CHECK(adc_oneshot_config_channel(adc_handle, ADC_CENTER_IR, &chan_cfg));
-
-    adc_cali_curve_fitting_config_t cali_cfg = {
-        .unit_id = ADC_UNIT_1,
-        .atten = IR_ADC_ATTEN,
-        .bitwidth = ADC_BITWIDTH_DEFAULT,
-    };
-    ESP_ERROR_CHECK(adc_cali_create_scheme_curve_fitting(&cali_cfg, &cali_handle));
-
-    READ_CENTER_IR_sem = xSemaphoreCreateBinary();
-
-    xTaskCreatePinnedToCore(READ_IR, "read_ir_lr", 4096, NULL, 5, NULL, tskNO_AFFINITY);
-    xTaskCreatePinnedToCore(READ_IR_CENTER, "read_ir_center", 4096, NULL, 5, NULL, tskNO_AFFINITY);
+    xTaskCreatePinnedToCore(READ_IR, "read_ir_", 4096, NULL, 5, NULL, tskNO_AFFINITY);
 }

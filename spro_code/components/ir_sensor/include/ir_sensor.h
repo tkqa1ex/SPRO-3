@@ -7,4 +7,4 @@
 extern SemaphoreHandle_t READ_CENTER_IR_sem;
 
 // Initializes ADC1, configures channels 4-6, sets up calibration, and spawns the IR tasks
-void init_analog(void);
+void init_IR(void);

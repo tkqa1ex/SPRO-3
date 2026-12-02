@@ -7,5 +7,7 @@ idf_component_register(SRCS "spro_main.c"
                         esp_driver_pcnt
                         esp_driver_mcpwm
                         ir_sensor
+                        ultrasonic
+                        encoder_wheel
                        PRIV_REQUIRES hal soc esp_driver_gptimer    
                        INCLUDE_DIRS ".")
