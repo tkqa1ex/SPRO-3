@@ -1,19 +1,15 @@
 #include <stdio.h>
 #include <inttypes.h>
-#include "sdkconfig.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "esp_chip_info.h"
 #include "esp_flash.h"
 #include "esp_system.h"
 #include "driver/gpio.h"
-
-#include "soc/timer_group_struct.h"
-#include "esp_private/periph_ctrl.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_timer.h"
+#include "constants.h"
 
 
 #include "freertos/FreeRTOS.h"
@@ -22,9 +18,9 @@
 
 #define ULTRASONIC_TRIGGER_PIN GPIO_NUM_4
 #define VELOCITY_OF_SOUND 340 // m/s
-static const int ECHO_NUM_1 = GPIO_NUM_14;
-static const int ECHO_NUM_2 = GPIO_NUM_15;
-static const int ECHO_NUM_3 = GPIO_NUM_16;
+static const gpio_num_t ECHO_NUM_1 = GPIO_NUM_14;
+static const gpio_num_t ECHO_NUM_2 = GPIO_NUM_15;
+static const gpio_num_t ECHO_NUM_3 = GPIO_NUM_16;
 
 // ultrasonic sensors 
 // one sends and waits for one callback, IR on 
@@ -55,18 +51,18 @@ static void IRAM_ATTR gpio_isr_handler(void* arg) {
 }
 
 
-void init_output_ultrasonic(int OUTPUT_PIN) {
+void init_output_ultrasonic(gpio_num_t OUTPUT_PIN) {
     gpio_config_t output_conf = {
-        .pin_bit_mask = (1ULL << OUTPUT_PIN),    // Select GPIO 5
-        .mode = GPIO_MODE_OUTPUT,                // Set as digital output
-        .pull_up_en = GPIO_PULLUP_DISABLE,       // Disable internal pull_up
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,  // Disable pull-down
-        .intr_type = GPIO_INTR_DISABLE          // No interrupt
+        .pin_bit_mask = (1ULL << OUTPUT_PIN),    
+        .mode = GPIO_MODE_OUTPUT,                
+        .pull_up_en = GPIO_PULLUP_DISABLE,       
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,  
+        .intr_type = GPIO_INTR_DISABLE          
     };
     gpio_config(&output_conf);
 }
 
-void init_input_ultrasonic(int INPUT_PIN) {
+void init_input_ultrasonic(gpio_num_t INPUT_PIN) {
    gpio_config_t io_conf = {
         .intr_type = GPIO_INTR_ANYEDGE,         // Trigger on both rising and falling edges
         .mode = GPIO_MODE_INPUT,                // Set as input
@@ -100,17 +96,25 @@ void GET_DISTANCE_ULTRASONIC(void* arg) {
         if (xQueueReceive(gpio_evt_queue, &pin, pdMS_TO_TICKS(60))) {
             time_at_rising = pin.timestamp_us;
         } else {
-            printf("No response on rising\n");
+            //printf("No response on rising\n");
         }
 
         if (xQueueReceive(gpio_evt_queue, &pin, pdMS_TO_TICKS(60))) {
             time_at_falling = pin.timestamp_us;
         } else {
-            printf("No response on falling\n");
+            //printf("No response on falling\n");
         }
         elapsed_time = time_at_falling - time_at_rising;
-        printf("Time: %"PRId64 "cm\n",elapsed_time * VELOCITY_OF_SOUND / 10000);
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        int64_t distance_from_object = elapsed_time * VELOCITY_OF_SOUND / 20000; // in cm
+        printf("Distance: %" PRId64 " cm\n", distance_from_object);
+        if (distance_from_object < OBJECT_TOO_CLOSE) {
+            ultrasonic_stop = true;
+            printf("Too close\n");
+        } else {
+            ultrasonic_stop = false;
+            printf("Too far\n");
+        }
+        vTaskDelay(pdMS_TO_TICKS(100));
     }
 
 }
@@ -125,9 +129,11 @@ void init_ultrasonic() {
 
     // initialising the queue and task
     gpio_evt_queue = xQueueCreate(10, sizeof(gpio_event_t));
-    xTaskCreatePinnedToCore(GET_DISTANCE_ULTRASONIC, "distance from US to a nearby surface", 4096, NULL, 5, NULL, 1);
+    xTaskCreatePinnedToCore(GET_DISTANCE_ULTRASONIC, "distance from US to a nearby surface", 4096, NULL, 4, NULL, 1);
 
     // adding the ISR
     gpio_install_isr_service(0);
     gpio_isr_handler_add(ECHO_NUM_1, gpio_isr_handler, (void*) ECHO_NUM_1);
+    gpio_isr_handler_add(ECHO_NUM_2, gpio_isr_handler, (void*) ECHO_NUM_2);
+    gpio_isr_handler_add(ECHO_NUM_3, gpio_isr_handler, (void*) ECHO_NUM_3);
 }

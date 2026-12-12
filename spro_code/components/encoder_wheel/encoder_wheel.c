@@ -2,6 +2,7 @@
 #include "freertos/FreeRTOS.h"
 #include "driver/gpio.h"
 #include "driver/pulse_cnt.h"
+#include "constants.h"
 
 // Hardware counter limits (16-bit signed hardware register: -32768 to 32767)
 // When the hardware counter hits either PCNT_HIGH_LIMIT or 
@@ -13,12 +14,13 @@
 static pcnt_unit_handle_t pcnt_unit_A = NULL;
 static pcnt_unit_handle_t pcnt_unit_B = NULL;
 
-#define motor_A_forward   GPIO_NUM_40
-#define motor_A_backwards GPIO_NUM_39
-#define motor_B_forward   GPIO_NUM_42
-#define motor_B_backwards GPIO_NUM_41
+#define MOTOR_A_FORWARD_ENCODER    GPIO_NUM_1
+#define MOTOR_A_BACKWARDS_ENCODER  GPIO_NUM_2
+#define MOTOR_B_FORWARD_ENCODER    GPIO_NUM_18
+#define MOTOR_B_BACKWARDS_ENCODER  GPIO_NUM_17
+ 
 
-void init_channel(pcnt_unit_handle_t current_unit, int GPIO) {
+void init_channel(pcnt_unit_handle_t current_unit, gpio_num_t GPIO) {
     // 3. Configure the channels for forward and backwards
     pcnt_chan_config_t chan_forward_config = {
         .edge_gpio_num = GPIO,
@@ -34,10 +36,10 @@ void init_channel(pcnt_unit_handle_t current_unit, int GPIO) {
         PCNT_CHANNEL_EDGE_ACTION_HOLD  // Falling edge -> dont change
     ));
 
-
+    //gpio_set_pull_mode(GPIO, GPIO_PULLUP_ONLY);
 }
 
-void init_unit(pcnt_unit_handle_t* current_unit_pt,uint8_t pin_forward,uint8_t pin_backward) {
+void init_unit(pcnt_unit_handle_t* current_unit_pt,gpio_num_t pin_forward,gpio_num_t pin_backward) {
     // 1. Create the PCNT Unit (the 16-bit hardware counter)
     pcnt_unit_config_t unit_config = {
         .high_limit = PCNT_HIGH_LIMIT,
@@ -52,7 +54,7 @@ void init_unit(pcnt_unit_handle_t* current_unit_pt,uint8_t pin_forward,uint8_t p
     };
     ESP_ERROR_CHECK(pcnt_unit_set_glitch_filter(*current_unit_pt, &filter_config));
     init_channel(*current_unit_pt,pin_forward);
-    init_channel(*current_unit_pt,pin_backward);
+    //init_channel(*current_unit_pt,pin_backward); 
     
 
     // 4. Add watch points so the driver tracks limit crossings for accum_count
@@ -65,20 +67,29 @@ void init_unit(pcnt_unit_handle_t* current_unit_pt,uint8_t pin_forward,uint8_t p
     ESP_ERROR_CHECK(pcnt_unit_start(*current_unit_pt));
 }
 
-// Helper: Read the current accumulated pulse count safely from any task
-int get_pulse_count(pcnt_unit_handle_t current_unit) {
-    int pulse_count = 0;
-    // this one already adds the overflow extension meaning pcnt_unit_get_count returns
-    // current_counter + added_overflow
-    ESP_ERROR_CHECK(pcnt_unit_get_count(current_unit, &pulse_count));
-    return pulse_count;
-}
 
 void reset_pulse_count(pcnt_unit_handle_t current_unit) {
     ESP_ERROR_CHECK(pcnt_unit_clear_count(current_unit));
 }
 
+// Helper: Read the current accumulated pulse count safely from any task
+int get_pulse_count(int motor_id) {
+    pcnt_unit_handle_t current_unit = NULL;
+    if (motor_id == MOTOR_A) {
+        current_unit = pcnt_unit_A;
+    } else if (motor_id == MOTOR_B){
+        current_unit = pcnt_unit_B;
+    }
+    int pulse_count = 0;
+    // this one already adds the overflow extension meaning pcnt_unit_get_count returns
+    // current_counter + added_overflow
+    ESP_ERROR_CHECK(pcnt_unit_get_count(current_unit, &pulse_count));
+    reset_pulse_count(current_unit);
+    return pulse_count;
+}
+
+
 void init_pulse_counter(void) {
-    init_unit(&pcnt_unit_A,motor_A_forward,motor_A_backwards);
-    init_unit(&pcnt_unit_B,motor_B_forward,motor_B_backwards);
+    init_unit(&pcnt_unit_A,MOTOR_A_FORWARD_ENCODER,MOTOR_A_BACKWARDS_ENCODER);
+    init_unit(&pcnt_unit_B,MOTOR_B_FORWARD_ENCODER,MOTOR_B_BACKWARDS_ENCODER);
 }

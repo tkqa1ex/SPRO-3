@@ -1,5 +1,5 @@
 idf_component_register(
     SRCS "ultrasonic.c"
     INCLUDE_DIRS "include"
-    REQUIRES driver esp_timer spi_flash esp_adc esp_system esp_hw_support esp_driver_gpio
+    REQUIRES driver esp_timer spi_flash esp_adc esp_system esp_hw_support esp_driver_gpio constants
 )
