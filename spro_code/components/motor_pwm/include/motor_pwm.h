@@ -21,6 +21,7 @@ typedef struct {
 
     gpio_num_t forward_pin;
     gpio_num_t backwards_pin;
+    int going_forward;
 } motor_t;
 
 extern motor_t PWM_A;
@@ -30,3 +31,4 @@ extern motor_t PWM_B;
 void init_motors(void);
 void force_level_on_generator(mcpwm_gen_handle_t* generator_to_change_p, int level);
 void set_motor_speed(int motor_id, float duty_percent);
+void activate_motor(int motor_id,int is_forward);

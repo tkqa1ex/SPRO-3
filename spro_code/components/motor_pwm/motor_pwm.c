@@ -23,15 +23,18 @@ typedef struct {
 
     gpio_num_t forward_pin;
     gpio_num_t backwards_pin;
+    int motor_id;
 } motor_t;
 
 motor_t PWM_A = {
     .forward_pin = MOTOR_A_FORWARD_PWM,
-    .backwards_pin = MOTOR_A_BACKWARDS_PWM
+    .backwards_pin = MOTOR_A_BACKWARDS_PWM,
+    .motor_id = MOTOR_A
 };
 motor_t PWM_B = {
     .forward_pin = MOTOR_B_FORWARD_PWM,
-    .backwards_pin = MOTOR_B_BACKWARDS_PWM
+    .backwards_pin = MOTOR_B_BACKWARDS_PWM,
+    .motor_id = MOTOR_B
 };
 
 static mcpwm_timer_handle_t timer = NULL;
@@ -72,6 +75,23 @@ void init_timer(mcpwm_timer_handle_t* timer_p) {
     ESP_ERROR_CHECK(mcpwm_new_timer(&timer_config, timer_p));
 }
 
+void activate_motor(int motor_id,int is_forward) {
+    motor_t *motor = NULL;
+    if (motor_id == MOTOR_A) {
+        motor = &PWM_A;
+    } else if (motor_id == MOTOR_B) {
+        motor = &PWM_B;
+    }
+
+    if (is_forward == 1) {
+        force_level_on_generator(&motor->generator_backwards, 0); // 0 forces LOW
+        force_level_on_generator(&motor->generator_forward, -1);  // -1 means let the PWM do its thing
+    } else {
+        force_level_on_generator(&motor->generator_forward, 0);  
+        force_level_on_generator(&motor->generator_backwards, -1); 
+    }
+}
+
 void init_pwm(motor_t* motor) {
     mcpwm_operator_config_t operator_config = {
         .group_id = 0,
@@ -89,8 +109,7 @@ void init_pwm(motor_t* motor) {
     init_generator(motor->oper, &motor->comparator, &motor->generator_forward, motor->forward_pin);
     init_generator(motor->oper, &motor->comparator, &motor->generator_backwards, motor->backwards_pin);
 
-    force_level_on_generator(&motor->generator_backwards, 0); // 0 forces LOW
-    force_level_on_generator(&motor->generator_forward, -1);  // -1 means let the PWM do its thing
+    activate_motor(motor->motor_id,1);
 }
 
 
@@ -115,7 +134,22 @@ void set_motor_speed(int motor_id, float duty_percent) {
     } else if (motor_id == MOTOR_B) {
         motor = &PWM_B;
     }
+    // if (duty_percent < 0.0f && motor->going_forward == 1) {
+    //     activate_motor(motor,0);
+    //     duty_percent *= -1.0;
+    // } else if (duty_percent > 0.0f && motor->going_forward == 0) {
+    //     activate_motor(motor,1);
+    // }
 
+    if (duty_percent > 100.0f) {
+        duty_percent = 100.0f;
+    }
+    if (duty_percent < 0.0f) {
+        duty_percent = 0.0f;
+    }
+    // if (duty_percent < -100.0f) {
+    //     duty_percent = -100.0f;
+    // }
     // convert the duty_percent into ticks
     uint32_t compare_ticks = (uint32_t)((duty_percent / 100.0f) * MCPWM_PERIOD_TICKS);
     // set the pwm for the needed comparator
