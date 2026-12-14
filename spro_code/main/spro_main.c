@@ -193,16 +193,13 @@ static void control_for_velocity(void *pvParameters) {
 
         // in cm
         float raw_velocity = get_velocity(controller->motor_id,controller->direction);
-        if (controller->direction == BACKWARDS_MOTION) {
-            raw_velocity *= -1;
-        }
         float actual_velocity = controller->filter_factor * raw_velocity + 
         (1 - controller->filter_factor) * last_velocity;
 
 
 
         // check to see if a direction change is required
-        int required_velocity_direction = (required_velocity >= 0) ? FORWARD_MOTION : BACKWARDS_MOTION;
+        int required_velocity_direction = (required_velocity >= 0.0f) ? FORWARD_MOTION : BACKWARDS_MOTION;
         if (required_velocity_direction != controller->direction) {
             activate_motor(controller->motor_id,required_velocity_direction);
             controller->direction = required_velocity_direction;
@@ -213,9 +210,7 @@ static void control_for_velocity(void *pvParameters) {
 
         controller->last_velocity = actual_velocity;
 
-        required_velocity = fabs(required_velocity);
-        last_velocity = fabs(last_velocity);
-        actual_velocity = fabs(actual_velocity);
+        required_velocity = fabsf(required_velocity);
 
         if (fabsf(required_velocity - last_velocity) > MAX_VEL_JUMP_CM) {
             if (last_velocity < required_velocity) {
@@ -292,14 +287,24 @@ void init_velocity_control() {
     //velocity_control_B.KI = 0;
     velocity_control_B.integral_limit = PWM_LIMIT_I_TERM * DT_VELOCITY_INVERSE / velocity_control_B.KI;
 }
+/*
+v = 20cm/s:
+    - kp = 180, kd = 6
+
+v = 25cm/s:
+    - kp = 185, kd = 9.2
+
+V = 30cm/s
+    - kp = 200, kd = 10.55 -> pretty stable
+*/
 
 void init_steering_control() {
-    // 157 -30cm/s
-    // 150 - 20cm/s
-    steering_control.KP = 150;
+    steering_control.KP = 0.04 * SET_VELOCITY * SET_VELOCITY + 164;
     // worked very good 0.79 - 30cm/s
     // 0.485 - 20cm/s
-    steering_control.KD = 0.475;
+
+    // new - 6 with 180 was good
+    steering_control.KD = -0.037f * SET_VELOCITY * SET_VELOCITY + 2.305f * SET_VELOCITY - 25.3f;
     steering_control.last_score = 0;
 }
 

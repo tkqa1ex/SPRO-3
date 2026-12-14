@@ -23,16 +23,15 @@
 #define PI_CONST                    3.1415926f         // Avoids colliding with math.h M_PI or PI macros
 #define RADIUS_WHEEL_CM             5.0f               // Wheel radius in cm
 #define OBJECT_TOO_CLOSE            20                 // cm
-#define SET_VELOCITY                20.0f              // cm
+#define SET_VELOCITY                27.0f              // cm
 
 #define MAX_VEL_JUMP_CM                1.5
 
 #define MOTOR_A 0
 #define MOTOR_B 1
 #define FORWARD_MOTION 1
-#define BACKWARDS_MOTION 0
+#define BACKWARDS_MOTION -1
 
-extern float pwm_lower_limit;
 extern volatile uint8_t ultrasonic_stop;
 
 typedef struct {
@@ -48,8 +47,8 @@ typedef struct {
     float KS;
     float integral;
     float integral_limit;
-    float required_velocity;
-    float last_velocity; // for debugging
+    volatile float required_velocity;
+    volatile float last_velocity; // for debugging
     float pwm_limit;    
     float filter_factor;
     float pwm;
