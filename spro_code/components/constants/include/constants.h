@@ -22,8 +22,8 @@
 #define ANGLE_PER_COUNT             0.5142857f         // Degrees per count (360.0 / 16.0)
 #define PI_CONST                    3.1415926f         // Avoids colliding with math.h M_PI or PI macros
 #define RADIUS_WHEEL_CM             5.0f               // Wheel radius in cm
-#define OBJECT_TOO_CLOSE            20                 // cm
-#define SET_VELOCITY                27.0f              // cm
+#define OBJECT_TOO_CLOSE            40                 // cm
+#define SET_VELOCITY                30.0f              // cm
 
 #define MAX_VEL_JUMP_CM                1.5
 
@@ -32,7 +32,7 @@
 #define FORWARD_MOTION 1
 #define BACKWARDS_MOTION -1
 
-extern volatile uint8_t ultrasonic_stop;
+extern volatile int64_t last_recorded_distance;
 
 typedef struct {
     float KP;
@@ -55,3 +55,7 @@ typedef struct {
     int motor_id;
     int direction;
 } PI;
+
+#define STOP_DIST_CM   50.0f   // 0.5 m -> full stop
+#define SLOW_DIST_CM   75.0f  // 2.0 m -> begin slowing down
+#define DECEL_K        0.025f  // Curve steepness (0.01 = gentle, 0.025 = balanced, 0.04 = late)

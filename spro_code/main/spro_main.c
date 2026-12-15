@@ -121,6 +121,22 @@ static void update_score(int* score) {
     *score = new_score;
 }
 
+float get_safe_velocity(float velocity, int64_t min_distance_cm) {
+    if (min_distance_cm >= SLOW_DIST_CM) {
+        return velocity;
+    }
+    
+    if (min_distance_cm <= STOP_DIST_CM) {
+        return 0.0f;
+    }
+
+    const float norm_factor = 1.0f - expf(-DECEL_K * (SLOW_DIST_CM - STOP_DIST_CM));
+
+    float d = (float)min_distance_cm;
+    float scale = (1.0f - expf(-DECEL_K * (d - STOP_DIST_CM))) / norm_factor;
+
+    return velocity * scale;
+}
 
 // is in cm
 float base_v = SET_VELOCITY; 
@@ -144,7 +160,6 @@ static void control_for_steering(void *pvParameters) {
         }
 
 
-
         float max_offset = base_v * 2.0f;
         if (v_offset > max_offset) {
             v_offset = max_offset;
@@ -154,14 +169,15 @@ static void control_for_steering(void *pvParameters) {
 
         steering_control.last_score = score; 
         //printf("vel_offset:%.2f\n",base_v);
-        if (ultrasonic_stop == false) {
-            velocity_control_A.required_velocity = base_v - v_offset;
-            velocity_control_B.required_velocity = base_v + v_offset;
-        } else {
-            velocity_control_A.required_velocity = 0;
-            velocity_control_B.required_velocity = 0;
-        }
-
+        float required_vel_A = base_v - v_offset;
+        float required_vel_B = base_v + v_offset;
+        float local_save_last_read_distance = last_recorded_distance;
+        
+        required_vel_A = get_safe_velocity(required_vel_A,local_save_last_read_distance);
+        required_vel_B = get_safe_velocity(required_vel_B,local_save_last_read_distance);
+        
+        velocity_control_A.required_velocity = required_vel_A;
+        velocity_control_B.required_velocity = required_vel_B;
     }
 }
 // 1 / (500 * 10^-3)
@@ -197,7 +213,6 @@ static void control_for_velocity(void *pvParameters) {
         (1 - controller->filter_factor) * last_velocity;
 
 
-
         // check to see if a direction change is required
         int required_velocity_direction = (required_velocity >= 0.0f) ? FORWARD_MOTION : BACKWARDS_MOTION;
         if (required_velocity_direction != controller->direction) {
@@ -211,6 +226,12 @@ static void control_for_velocity(void *pvParameters) {
         controller->last_velocity = actual_velocity;
 
         required_velocity = fabsf(required_velocity);
+
+        if (required_velocity == 0.0f) {
+            controller->pwm = 0;
+            set_motor_speed(controller->motor_id,controller->pwm);
+            continue;
+        }
 
         if (fabsf(required_velocity - last_velocity) > MAX_VEL_JUMP_CM) {
             if (last_velocity < required_velocity) {
@@ -300,10 +321,6 @@ V = 30cm/s
 
 void init_steering_control() {
     steering_control.KP = 0.04 * SET_VELOCITY * SET_VELOCITY + 164;
-    // worked very good 0.79 - 30cm/s
-    // 0.485 - 20cm/s
-
-    // new - 6 with 180 was good
     steering_control.KD = -0.037f * SET_VELOCITY * SET_VELOCITY + 2.305f * SET_VELOCITY - 25.3f;
     steering_control.last_score = 0;
 }
@@ -315,7 +332,7 @@ void init_control() {
 }
 
 void init_system() {
-    //init_ultrasonic();
+    init_ultrasonic();
     init_pulse_counter();
     init_IR();
     init_motors();
@@ -335,15 +352,14 @@ void init_system() {
 void app_main(void) {
     vTaskDelay(pdMS_TO_TICKS(3000));
     init_system();
-    float last_velocity = 0;
     while (true) {
         // printf("%.2f\n",velocity_control_A.filter_factor);
         // float new_velocity = get_velocity(MOTOR_B);
         // float velocity = new_velocity * velocity_control_B.filter_factor + last_velocity * (1 - velocity_control_B.filter_factor);
         // last_velocity = velocity;
-        float vel_a = velocity_control_A.last_velocity;
-        float vel_b = velocity_control_B.last_velocity;
-        float actual_velocity = (vel_a + vel_b) / 2.0f;
+        // float vel_a = velocity_control_A.last_velocity;
+        // float vel_b = velocity_control_B.last_velocity;
+        // float actual_velocity = (vel_a + vel_b) / 2.0f;
         //printf(">Velocity:%.2f\n",actual_velocity);
 
         // update_IR_readings(&ir_sensor);
