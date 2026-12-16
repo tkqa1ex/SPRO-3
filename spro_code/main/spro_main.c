@@ -34,11 +34,15 @@
 #include "hx711.h"
 #include "control.h"
 
-
+void init_buzzer() {
+    init_output(BUZZER_GPIO_NUM);
+    gpio_set_level(BUZZER_GPIO_NUM,1);
+}
 
 void init_system() {
     hx711_init();
-    init_ultrasonic();
+    init_buzzer();
+    //init_ultrasonic();
     init_pulse_counter();
     init_IR();
     init_motors();
@@ -57,32 +61,16 @@ phase 2 ->
     - once u get off the PATH again (u reached the end) u turn urself off
 */
 
-#define BUZZER_GPIO_NUM         GPIO_NUM_2
-int state;
 
-void update_to_state(int state) {
-    if (state == 1) {
-        
-    }
-    if (state == 2) {
-
-    }
-}
 
 void app_main(void) {
-    init_output(BUZZER_GPIO_NUM);
-    gpio_set_level(BUZZER_GPIO_NUM,1);
+    vTaskDelay(pdMS_TO_TICKS(3000));
+    init_system();
     while (true) {
         if (state == 0 && hx711_get_load() > MAX_WEIGHT_ON_TRAY) {
-            state = 1; 
-            // stop and wait 2 seconds while buzzing
-            base_v = 0; 
-            gpio_set_level(BUZZER_GPIO_NUM,1);
-            vTaskDelay(pdMS_TO_TICKS(2000));
-
-            base_v = MAX_WEIGHT_VELOCITY;
-            // dont forget in control to overtake the state 1 with fixed velocities
-        } 
+            max_weight_reached = true;
+            vTaskDelete(NULL);
+        }
         vTaskDelay(pdMS_TO_TICKS(200));
     }
 }

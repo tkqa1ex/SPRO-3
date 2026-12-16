@@ -99,6 +99,15 @@ void hx711_calibrate(int samples, float correlated_weight) {
 float hx711_get_kg(int32_t raw_reading) {
     return (float)(raw_reading - zero_offset) / calibration_factor;
 }
+
+float hx711_get_load(void) {
+    int32_t raw_data = 0;
+    while (read_load_cell(&raw_data) == false);
+    if (raw_data == 0)
+        return -1.0f;
+    return hx711_get_kg(raw_data);
+}
+
 #define WEIGHT_FOR_CALIBRATION_KG 0.14f
 void hx711_init(void) {
     init_input(DOUT);

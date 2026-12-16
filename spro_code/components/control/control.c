@@ -1,5 +1,6 @@
 #include "control.h"
 #include <math.h>
+#include "esp_sleep.h"
 #include "esp_err.h"
 #include "esp_attr.h"
 #include "constants.h"
@@ -13,6 +14,14 @@ static TaskHandle_t velocity_control_motor_A_handle = NULL;
 static TaskHandle_t velocity_control_motor_B_handle = NULL;
 static IR ir_sensor = {};
 volatile int dummy_we_are_fucked = 0;
+
+typedef enum {
+    STATE_FORWARD_FOLLOW = 0,
+    STATE_TURN_1_LEAVE_LINE = 1,
+    STATE_TURN_1_CATCH_LINE = 2,
+    STATE_RETURN_FOLLOW = 3,
+    STATE_TURN_2_CATCH_LINE = 4
+} car_state_t;
 
 // this is the interrupt function
 // IRAM_ATTR -> places it in ram, not flash 
@@ -70,7 +79,7 @@ void init_hardware_timer(int alarm_count, int ISSR_INDEX) {
 PI velocity_control_A, velocity_control_B;
 PD steering_control;
 
-static void update_score(int* score) {
+static void update_score(int* score,int8_t state) {
     int new_score = 0;
     update_IR_readings(&ir_sensor);
     if (ir_sensor.left_state == ON_TRACK) {
@@ -86,9 +95,15 @@ static void update_score(int* score) {
             new_score += 4;
         } else { // if all the sensors are off track rly try to bring it back
             if (*score < 0) {
-                new_score = -13;
+                new_score = -SCORE_COMPLETELY_OFF_TRACK;
             } else if (*score > 0) {
-                new_score = 13;
+                new_score = SCORE_COMPLETELY_OFF_TRACK;
+            } else {
+                if (state == STATE_FORWARD_FOLLOW) {
+                    new_score = 0;
+                } else {
+                    new_score = SCORE_COMPLETELY_OFF_TRACK;
+                } 
             }
         }
     } 
@@ -114,44 +129,100 @@ float get_safe_velocity(float velocity, int64_t min_distance_cm) {
 
 // is in cm
 float base_v = SET_VELOCITY; 
+
+static void steering_normal_operation(int score) {
+    float v_offset = score * steering_control.KP + 
+        (score - steering_control.last_score) * DT_STEERING_INVERSE * steering_control.KD
+        ;
+    
+    // turn into cm/s
+    v_offset *= 0.01f;
+    if (fabs(v_offset) >= 1.0f) {
+        base_v = SET_VELOCITY * 0.6f;
+    } else {
+        base_v = SET_VELOCITY;
+    }
+
+
+    float max_offset = base_v * 2.0f;
+    if (v_offset > max_offset) {
+        v_offset = max_offset;
+    } else if (v_offset < -max_offset) {
+        v_offset = -max_offset;
+    }
+
+    steering_control.last_score = score; 
+    //printf("vel_offset:%.2f\n",base_v);
+    float required_vel_A = base_v - v_offset;
+    float required_vel_B = base_v + v_offset;
+    float local_save_last_read_distance = last_recorded_distance;
+    
+    required_vel_A = get_safe_velocity(required_vel_A,local_save_last_read_distance);
+    required_vel_B = get_safe_velocity(required_vel_B,local_save_last_read_distance);
+    
+    velocity_control_A.required_velocity = required_vel_A;
+    velocity_control_B.required_velocity = required_vel_B;
+}
+
+
+
 static void control_for_steering(void *pvParameters) {
-    int score = 0;
     while (1) {
         // waiting for the baton to be passed
         // portMAX_DELAY -> wait time for the baton
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // Zero CPU usage while waiting
-        update_score(&score);
-        float v_offset = score * steering_control.KP + 
-            (score - steering_control.last_score) * DT_STEERING_INVERSE * steering_control.KD
-            ;
-        
-        // turn into cm/s
-        v_offset *= 0.01f;
-        if (fabs(v_offset) >= 1.0f) {
-            base_v = SET_VELOCITY * 0.6f;
-        } else {
-            base_v = SET_VELOCITY;
+        int score = 0;
+        update_score(&score,state);
+        switch (state) {
+            case STATE_FORWARD_FOLLOW:
+                if (max_weight_reached) {
+                    state = STATE_TURN_1_LEAVE_LINE; 
+                    // stop and wait 2 seconds while buzzing
+                    base_v = 0; 
+                    velocity_control_A.required_velocity = 0;
+                    velocity_control_B.required_velocity = 0;
+                    gpio_set_level(BUZZER_GPIO_NUM,1);
+                    vTaskDelay(pdMS_TO_TICKS(2000));
+                    
+                    base_v = MAX_WEIGHT_VELOCITY;
+                    // dont forget in control to overtake the state 1 with fixed velocities
+                    velocity_control_A.required_velocity = MAX_WEIGHT_VELOCITY / 2.0;
+                    velocity_control_B.required_velocity = -MAX_WEIGHT_VELOCITY / 2.0;
+                }
+                else {
+                    steering_normal_operation(score);
+                }
+                break;
+
+            case STATE_TURN_1_LEAVE_LINE:
+                if (abs(score) == SCORE_COMPLETELY_OFF_TRACK) {
+                    state = STATE_TURN_1_CATCH_LINE;
+                }   
+                break;
+
+            case STATE_TURN_1_CATCH_LINE:
+                if (abs(score) <= 3) {
+                    state = STATE_RETURN_FOLLOW;
+                } 
+                break;
+
+            case STATE_RETURN_FOLLOW:
+                if (abs(score) == SCORE_COMPLETELY_OFF_TRACK) {
+                    state = STATE_TURN_2_CATCH_LINE;
+                    velocity_control_A.required_velocity = MAX_WEIGHT_VELOCITY / 2.0;
+                    velocity_control_B.required_velocity = -MAX_WEIGHT_VELOCITY / 2.0;
+                } else {
+                    steering_normal_operation(score);
+                }
+                break;
+            
+            case STATE_TURN_2_CATCH_LINE:
+                if (abs(score) == 0) {
+                    // turn off the esp
+                    esp_deep_sleep_start();
+                }
+                break;
         }
-
-
-        float max_offset = base_v * 2.0f;
-        if (v_offset > max_offset) {
-            v_offset = max_offset;
-        } else if (v_offset < -max_offset) {
-            v_offset = -max_offset;
-        }
-
-        steering_control.last_score = score; 
-        //printf("vel_offset:%.2f\n",base_v);
-        float required_vel_A = base_v - v_offset;
-        float required_vel_B = base_v + v_offset;
-        float local_save_last_read_distance = last_recorded_distance;
-        
-        required_vel_A = get_safe_velocity(required_vel_A,local_save_last_read_distance);
-        required_vel_B = get_safe_velocity(required_vel_B,local_save_last_read_distance);
-        
-        velocity_control_A.required_velocity = required_vel_A;
-        velocity_control_B.required_velocity = required_vel_B;
     }
 }
 // 1 / (500 * 10^-3)

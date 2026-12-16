@@ -17,5 +17,6 @@ bool read_load_cell(int32_t *raw_data);
 void hx711_tare(int samples);
 void hx711_set_calibration_factor(float factor);
 float hx711_get_kg(int32_t raw_reading);
+float hx711_get_load(void);
 
 #endif // HX711_H
