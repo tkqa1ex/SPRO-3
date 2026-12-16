@@ -58,4 +58,4 @@ typedef struct {
 
 #define STOP_DIST_CM   50.0f   // 0.5 m -> full stop
 #define SLOW_DIST_CM   75.0f  // 2.0 m -> begin slowing down
-#define DECEL_K        0.025f  // Curve steepness (0.01 = gentle, 0.025 = balanced, 0.04 = late)
+#define DECEL_K        0.025f  // Curve steepness

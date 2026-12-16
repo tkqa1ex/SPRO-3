@@ -13,13 +13,9 @@
 #define MOTOR_B_FORWARD_ENCODER    GPIO_NUM_17
 #define MOTOR_B_BACKWARDS_ENCODER  GPIO_NUM_18
 
-typedef enum {
-    MOTOR_A = 0,
-    MOTOR_B = 1
-} motor_id_t;
 
 void init_pulse_counter(void);
-int get_pulse_count(motor_id_t motor);
-void reset_pulse_count(motor_id_t motor);
+int get_pulse_count(int motor);
+void reset_pulse_count(int motor);
 
 #endif // PULSE_COUNTER_H
