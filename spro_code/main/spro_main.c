@@ -36,10 +36,10 @@
 
 void init_buzzer() {
     init_output(BUZZER_GPIO_NUM);
-    gpio_set_level(BUZZER_GPIO_NUM,1);
 }
 
 void init_system() {
+    vTaskDelay(pdMS_TO_TICKS(3000));
     hx711_init();
     init_buzzer();
     //init_ultrasonic();
@@ -64,10 +64,10 @@ phase 2 ->
 
 
 void app_main(void) {
-    vTaskDelay(pdMS_TO_TICKS(3000));
     init_system();
     while (true) {
-        if (state == 0 && hx711_get_load() > MAX_WEIGHT_ON_TRAY) {
+        //printf("%.2f\n",hx711_get_load());
+        if (state == 0 && hx711_get_load() >= MAX_WEIGHT_ON_TRAY) {
             max_weight_reached = true;
             vTaskDelete(NULL);
         }

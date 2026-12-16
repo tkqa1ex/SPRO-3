@@ -14,13 +14,13 @@ static TaskHandle_t velocity_control_motor_A_handle = NULL;
 static TaskHandle_t velocity_control_motor_B_handle = NULL;
 static IR ir_sensor = {};
 volatile int dummy_we_are_fucked = 0;
-
+bool found_the_track;
 typedef enum {
     STATE_FORWARD_FOLLOW = 0,
     STATE_TURN_1_LEAVE_LINE = 1,
     STATE_TURN_1_CATCH_LINE = 2,
     STATE_RETURN_FOLLOW = 3,
-    STATE_TURN_2_CATCH_LINE = 4
+    STATE_TURN_2_CATCH_LINE = 4,
 } car_state_t;
 
 // this is the interrupt function
@@ -82,6 +82,14 @@ PD steering_control;
 static void update_score(int* score,int8_t state) {
     int new_score = 0;
     update_IR_readings(&ir_sensor);
+    found_the_track = found_the_track | ir_sensor.left_state | ir_sensor.right_state | ir_sensor.center_state;
+
+    // score doesnt work unless the line has been found
+    if (found_the_track == false) {
+        *score = 0;
+        return;
+    }
+
     if (ir_sensor.left_state == ON_TRACK) {
         new_score -= 3;
     }
@@ -96,15 +104,9 @@ static void update_score(int* score,int8_t state) {
         } else { // if all the sensors are off track rly try to bring it back
             if (*score < 0) {
                 new_score = -SCORE_COMPLETELY_OFF_TRACK;
-            } else if (*score > 0) {
+            } else if (*score >= 0) {
                 new_score = SCORE_COMPLETELY_OFF_TRACK;
-            } else {
-                if (state == STATE_FORWARD_FOLLOW) {
-                    new_score = 0;
-                } else {
-                    new_score = SCORE_COMPLETELY_OFF_TRACK;
-                } 
-            }
+            } 
         }
     } 
     *score = new_score;
@@ -112,10 +114,12 @@ static void update_score(int* score,int8_t state) {
 
 float get_safe_velocity(float velocity, int64_t min_distance_cm) {
     if (min_distance_cm >= SLOW_DIST_CM) {
+        gpio_set_level(BUZZER_GPIO_NUM,0);
         return velocity;
     }
     
     if (min_distance_cm <= STOP_DIST_CM) {
+        gpio_set_level(BUZZER_GPIO_NUM,1);
         return 0.0f;
     }
 
@@ -178,18 +182,21 @@ static void control_for_steering(void *pvParameters) {
                 if (max_weight_reached) {
                     state = STATE_TURN_1_LEAVE_LINE; 
                     // stop and wait 2 seconds while buzzing
-                    base_v = 0; 
-                    velocity_control_A.required_velocity = 0;
-                    velocity_control_B.required_velocity = 0;
-                    gpio_set_level(BUZZER_GPIO_NUM,1);
+                    base_v = 0.0f; 
+                    velocity_control_A.required_velocity = 0.0f;
+                    velocity_control_B.required_velocity = 0.0f;
+                    gpio_set_level(BUZZER_GPIO_NUM,true);
                     vTaskDelay(pdMS_TO_TICKS(2000));
                     
                     base_v = MAX_WEIGHT_VELOCITY;
                     // dont forget in control to overtake the state 1 with fixed velocities
                     velocity_control_A.required_velocity = MAX_WEIGHT_VELOCITY / 2.0;
                     velocity_control_B.required_velocity = -MAX_WEIGHT_VELOCITY / 2.0;
-                }
-                else {
+                } else if(abs(score) == SCORE_COMPLETELY_OFF_TRACK) { // reached the end of the track
+                    state = STATE_TURN_1_LEAVE_LINE;
+                    velocity_control_A.required_velocity = base_v / 2.0;
+                    velocity_control_B.required_velocity = -base_v / 2.0;
+                } else {
                     steering_normal_operation(score);
                 }
                 break;
@@ -207,6 +214,14 @@ static void control_for_steering(void *pvParameters) {
                 break;
 
             case STATE_RETURN_FOLLOW:
+                if (max_weight_reached) {
+                    base_v = MAX_WEIGHT_VELOCITY;
+                    gpio_set_level(BUZZER_GPIO_NUM,1);
+                } else {
+                    base_v = SET_VELOCITY;
+                    gpio_set_level(BUZZER_GPIO_NUM,0);
+                }
+
                 if (abs(score) == SCORE_COMPLETELY_OFF_TRACK) {
                     state = STATE_TURN_2_CATCH_LINE;
                     velocity_control_A.required_velocity = MAX_WEIGHT_VELOCITY / 2.0;
